@@ -207,6 +207,78 @@ def test_drop_incomplete_locations_uses_given_latest_week():
     assert model.dropped_unique_ids == []
 
 
+def test_drop_incomplete_locations_includes_requested_locations_without_main_rows():
+    model = _FakeModel(model_config=Mock(main_source=SourceType.NSSP))
+    df = _two_week_df({"state01": 1.0})
+    other_source_rows = pd.DataFrame([
+        {"unique_id": "state72", "source": "nhsn", "wk_end_date": pd.Timestamp("2026-10-17"), "inc": 1.0},
+        {"unique_id": "hsa143", "source": "nhsn", "wk_end_date": pd.Timestamp("2026-10-17"), "inc": 1.0},
+    ])
+    df = pd.concat([df, other_source_rows], ignore_index=True)
+
+    with pytest.warns(UserWarning, match=r"Dropping 2 location\(s\).*2026-10-17.*\['hsa143', 'state72'\]"
+                      r".*no main-source rows at all: \['hsa143', 'state72'\]"):
+        out = model._drop_incomplete_locations(
+            df, requested_unique_ids={"state01", "state72", "hsa143"}
+        )
+
+    assert set(out["unique_id"]) == {"state01"}
+    assert model.dropped_unique_ids == ["hsa143", "state72"]
+
+
+def test_drop_incomplete_locations_includes_missing_national_location():
+    model = _FakeModel(model_config=Mock(main_source=SourceType.NSSP))
+    df = _two_week_df({"state01": 1.0})
+
+    with pytest.warns(UserWarning, match=r"Dropping 1 location\(s\).*nationalUS.*no main-source rows at all"):
+        out = model._drop_incomplete_locations(df, requested_unique_ids={"state01", "nationalUS"})
+
+    assert set(out["unique_id"]) == {"state01"}
+    assert model.dropped_unique_ids == ["nationalUS"]
+
+
+def test_drop_incomplete_locations_still_raises_when_no_requested_location_is_complete():
+    model = _FakeModel(model_config=Mock(main_source=SourceType.NSSP))
+    df = _two_week_df({"state13": float("nan")})
+
+    with pytest.raises(ValueError, match="Every location is missing a value for the latest week"):
+        model._drop_incomplete_locations(df, requested_unique_ids={"state13", "hsa143"})
+
+
+def test_run_raises_when_requested_location_has_no_main_source_rows(monkeypatch):
+    model = _FakeModel(model_config=Mock(main_source=SourceType.NSSP))
+    run_config = RunConfig(
+        disease=Disease.FLU, ref_date=datetime.date(2026, 10, 24), output_root=Path("model-output"),
+        artifact_store_root=None, max_horizon=3, states=["US", "72", "72"], hsas=[], q_levels=[0.5],
+        q_labels=["0.5"], max_data_lag_weeks=None,
+    )
+    df = _two_week_df({"nationalUS": 1.0})
+    df["agg_level"] = "national"
+    df["location"] = "US"
+    df["source"] = SourceType.NSSP.value
+    df = pd.concat([df, pd.DataFrame([{
+        "unique_id": "state72", "source": SourceType.NHSN.value, "wk_end_date": pd.Timestamp("2026-10-17"),
+        "inc": 1.0, "agg_level": "state", "location": "72",
+    }])], ignore_index=True)
+    monkeypatch.setattr(model, "_build_sources", lambda _: [])
+    monkeypatch.setattr("idmodels.model.DiseaseDataLoader.load", lambda *args, **kwargs: df)
+    monkeypatch.setattr(model, "_fit_and_predict", lambda *args: pytest.fail("must not fit"))
+
+    with pytest.raises(ValueError, match=r"state72.*RunConfig.drop_incomplete_locations=True") as error:
+        model.run(run_config)
+    assert str(error.value).count("state72") == 1
+
+
+def test_drop_incomplete_locations_keeps_all_requested_locations_unchanged():
+    model = _FakeModel(model_config=Mock(main_source=SourceType.NSSP))
+    df = _two_week_df({"state01": 1.0, "hsa143": 2.0})
+
+    out = model._drop_incomplete_locations(df, requested_unique_ids={"state01", "hsa143"})
+
+    pd.testing.assert_frame_equal(out, df)
+    assert model.dropped_unique_ids == []
+
+
 def _run_config(ref_date="2026-10-24", max_data_lag_weeks=1):
     return Mock(ref_date=pd.Timestamp(ref_date).date(), max_data_lag_weeks=max_data_lag_weeks)
 

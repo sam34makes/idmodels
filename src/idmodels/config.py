@@ -80,12 +80,13 @@ class RunConfig:
     # 1 to num_sample_forecasts. Each label is scoped to one location, so samples are marginal: a model with joint
     # (cross-location) samples would need labels shared across locations
     num_sample_forecasts: int = 0
-    # drop (with a warning) locations missing a main-source value for the latest week; their unique_ids are recorded
-    # in the model's dropped_unique_ids. The output will then be missing those locations, which matters for hubs
-    # that require a full location set. Mainly needed for SARIX, which can't fit a trailing NaN (GBQR can predict
-    # from a NaN feature row). Dropping removes the location's whole history, which also affects other locations'
-    # fits: it leaves SARIX's pooled fit, and with GBQR's directional wave features, it disappears as a neighbor
-    # for all weeks, not just the latest
+    # drop (with a warning) requested locations with no main-source rows or no main-source value for the latest week;
+    # otherwise, run() raises for requested locations with no main-source rows. Dropped unique_ids are recorded in
+    # the model's dropped_unique_ids. The output will then be missing those locations, which matters for hubs that
+    # require a full location set. Mainly needed for SARIX, which can't fit a trailing NaN (GBQR can predict from a
+    # NaN feature row). Dropping removes the location's whole history, which also affects other locations' fits: it
+    # leaves SARIX's pooled fit, and with GBQR's directional wave features, it disappears as a neighbor for all weeks,
+    # not just the latest
     drop_incomplete_locations: bool = False
     # raise an error if the latest main-source week with a non-NaN value is older than ref_date minus this many weeks,
     # i.e. the source hasn't published the expected week yet (forecasting from stale data would silently shift every
